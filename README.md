@@ -86,6 +86,7 @@ src/
   styles/global.css
 cloudflare/
   pds-poller/       # cron poller — triggers rebuilds on PDS changes
+  scrobbler/        # cron poller — scrobbles Apple Music plays to Rocksky
 scripts/            # scaffolding & one-off import scripts
 ```
 
