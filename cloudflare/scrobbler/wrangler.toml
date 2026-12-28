@@ -2,7 +2,7 @@ name = "scrobbler"
 main = "src/index.ts"
 compatibility_date = "2026-05-01"
 
-# * * * * * — fetches the Apple Music recently played list and logs how it changed.
+# * * * * * — checks the Apple Music recently played list and scrobbles what is new.
 [triggers]
 crons = ["* * * * *"]
 

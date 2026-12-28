@@ -427,18 +427,25 @@ Watched collections (`WATCHED_COLLECTIONS`): `app.bsky.feed.post`, `com.barryfro
 Required secrets: `DEPLOY_HOOK` (same Workers Builds deploy-hook URL as before), `NOTIFY_SECRET` (gates `/pending-notification`).
 
 ### Scrobbler — `cloudflare/scrobbler`
-A Cloudflare Worker that polls Apple Music's recently played list every minute. **Stage one: it only observes.** It records how the list changes and sends nothing anywhere. The aim is to scrobble plays from every device to Last.fm and, as PDS records, Rocksky and Teal.fm, without going through Last.fm's read API (Pro-only since December 2026). First we need to know whether plays from the Mac, iPhone and Apple TV all appear in the list, and how promptly.
+A Cloudflare Worker that scrobbles Apple Music plays from every device (Mac, iPhone, Apple TV) to Rocksky. It replaces the old route, where Rocksky copied plays out of Last.fm, which ended when Last.fm made its read API Pro-only in December 2026. Sleeve still scrobbles Mac plays to Last.fm separately.
 
-A `* * * * *` cron calls a singleton `Scrobbler` Durable Object, which fetches the newest 30 tracks, diffs them against the previous list and keeps the last 500 log entries. `GET /` shows the log and the current list as plain text, behind HTTP Basic auth (any username, `LOG_PASSWORD`).
+A `* * * * *` cron calls a singleton `Scrobbler` Durable Object, which fetches the newest 30 tracks from Apple's recently played list, works out what was played, and queues it. **It starts in dry run**: the page at `/` shows what it would send, with a button to start sending. The page sits behind HTTP Basic auth (any username, `LOG_PASSWORD`).
 
-**Apple gives no timestamps, play ids or device names**, so position is the only evidence. `src/history.ts` finds the tracks that kept their order (longest common subsequence) and labels the rest `new`, `replayed` (moved up) or `dropped`. `late` marks one that landed below a known track. `npm test` covers it.
+**Working out plays.** Apple gives no timestamps, play ids or device names, so position is the only evidence. `history.ts` finds the tracks that kept their order (longest common subsequence) and labels the rest new, replayed or dropped. `plays.ts` then counts a track once half of it, or four minutes, has passed since it first appeared; if another track replaces it sooner, it was a skip. Known limits: start times are accurate to about a minute, a song on repeat counts once, a paused track still counts, and a track that first appears below newer ones (such as an offline play that synced late) is logged but not counted.
 
-Songs played from the library come without an ISRC, which a Rocksky record will need. The Worker looks each one up in Apple's catalogue, by catalogue id if the library song carries one and otherwise by a search that must match title and artist exactly. The log page shows which way it was found.
+**Sending goes through Rocksky's API, not straight to the PDS.** Rocksky writes both `app.rocksky.scrobble` and, if its Teal.fm mirroring is on, `fm.teal.feed.play` for plays submitted to it. For a record that simply appears in the PDS it indexes the scrobble but creates no Teal.fm record. Before sending, `apple.ts` looks the song up in Apple's catalogue for the album artist, artwork and, for library songs, the ISRC. A failed send stays queued and is retried every minute with an `Idempotency-Key`.
 
-Required secrets, set with `npx wrangler secret put <NAME>` in `cloudflare/scrobbler`. The first two come from a signed-in music.apple.com session:
-- `APPLE_TOKEN` — in the browser's Network tab, the `Authorization` request header of `amp-api.music.apple.com/v1/me/account`, without `Bearer `. Lasts at most 35 days; the log page shows the expiry date
-- `APPLE_MEDIA_USER_TOKEN` — the `media-user-token` cookie
-- `LOG_PASSWORD` — any password, for the log page
+**Apple tokens.** Apple needs two:
+- The *Apple token* identifies the web player. The Worker reads it from the player's JavaScript and renews it a week before it expires, or when Apple rejects it. Apple doesn't support this, so it may break; a token can also be pasted into the page
+- The *media user token* identifies the listener and lasts about 180 days. Copy the `media-user-token` cookie from a signed-in music.apple.com session in Chrome and paste it into the page. (Safari caps that cookie at seven days, so the date it shows is wrong)
+
+Pushover alerts go out when Apple rejects a token, when checks fail or scrobbles wait for over an hour, and a week before the media user token is due.
+
+`npm test` covers the play detection and token parsing. Secrets, set with `npx wrangler secret put <NAME>` in `cloudflare/scrobbler`:
+- `LOG_PASSWORD` — for the page
+- `ROCKSKY_TOKEN` — from rocksky.app/access-tokens; needed before sending can be switched on
+- `PUSHOVER_TOKEN`, `PUSHOVER_USER` — the same values the site build uses
+- `APPLE_MEDIA_USER_TOKEN`, `APPLE_TOKEN` — optional starting values, superseded by anything fetched or pasted later
 
 ### `check.yml`
 Runs `astro sync` then `npm run check` (`tsc` via `astro check`) on **every push, every branch**. It is the only thing in the pipeline that checks types — `astro build` strips them with esbuild, `tsx` runs the scripts, wrangler bundles the Worker.

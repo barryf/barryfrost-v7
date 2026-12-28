@@ -11,9 +11,8 @@ export interface Track {
   album?: string | undefined;
   durationMs?: number | undefined;
   isrc?: string | undefined;
+  // Links a library song to the same song in Apple's catalogue.
   catalogId?: string | undefined;
-  // How the ISRC was found, when Apple's list left it out.
-  match?: 'catalogue id' | 'search' | 'none' | undefined;
 }
 
 // new      — a track that wasn't in the previous list
