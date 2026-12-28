@@ -433,6 +433,8 @@ A `* * * * *` cron calls a singleton `Scrobbler` Durable Object, which fetches t
 
 **Apple gives no timestamps, play ids or device names**, so position is the only evidence. `src/history.ts` finds the tracks that kept their order (longest common subsequence) and labels the rest `new`, `replayed` (moved up) or `dropped`. `late` marks one that landed below a known track. `npm test` covers it.
 
+Songs played from the library come without an ISRC, which a Rocksky record will need. The Worker looks each one up in Apple's catalogue, by catalogue id if the library song carries one and otherwise by a search that must match title and artist exactly. The log page shows which way it was found.
+
 Required secrets, set with `npx wrangler secret put <NAME>` in `cloudflare/scrobbler`. The first two come from a signed-in music.apple.com session:
 - `APPLE_TOKEN` — in the browser's Network tab, the `Authorization` request header of `amp-api.music.apple.com/v1/me/account`, without `Bearer `. Lasts at most 35 days; the log page shows the expiry date
 - `APPLE_MEDIA_USER_TOKEN` — the `media-user-token` cookie

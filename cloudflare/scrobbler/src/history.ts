@@ -12,6 +12,8 @@ export interface Track {
   durationMs?: number | undefined;
   isrc?: string | undefined;
   catalogId?: string | undefined;
+  // How the ISRC was found, when Apple's list left it out.
+  match?: 'catalogue id' | 'search' | 'none' | undefined;
 }
 
 // new      — a track that wasn't in the previous list

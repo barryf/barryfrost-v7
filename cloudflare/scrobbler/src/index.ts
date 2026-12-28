@@ -12,8 +12,10 @@ interface Env {
   LOG_PASSWORD: string;
 }
 
-const RECENT_TRACKS_URL =
-  'https://api.music.apple.com/v1/me/recent/played/tracks?types=songs,library-songs&limit=30';
+const RECENT_TRACKS_PATH = '/v1/me/recent/played/tracks?types=songs,library-songs&limit=30';
+
+// Lookups per poll, well inside the free plan's 50 subrequests. The rest wait a minute.
+const MAX_LOOKUPS = 10;
 
 const MAX_LOG_ENTRIES = 500;
 
@@ -60,7 +62,7 @@ export class Scrobbler implements DurableObject {
 
     let tracks: Track[];
     try {
-      tracks = await this.fetchTracks();
+      tracks = await this.addMissingIsrcs(await this.fetchTracks());
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       // Log a failure once, not every minute it lasts.
@@ -86,21 +88,72 @@ export class Scrobbler implements DurableObject {
     if (entries.length > 0) await this.log(entries);
   }
 
-  private async fetchTracks(): Promise<Track[]> {
-    const res = await fetch(RECENT_TRACKS_URL, {
+  private async apple<T>(path: string): Promise<{ data?: T[] | undefined; results?: { songs?: { data?: T[] } } }> {
+    const res = await fetch(`https://api.music.apple.com${path}`, {
       headers: {
         Authorization: `Bearer ${this.env.APPLE_TOKEN}`,
         'Music-User-Token': this.env.APPLE_MEDIA_USER_TOKEN,
         // A token issued to the web player is only accepted from its own origin.
         Origin: 'https://music.apple.com',
       },
-      signal: AbortSignal.timeout(15_000),
+      // A poll makes at most three calls in sequence and must finish within the 30 seconds
+      // blockConcurrencyWhile allows.
+      signal: AbortSignal.timeout(8_000),
     });
     if (res.status === 401) throw new Error('Apple returned 401: APPLE_TOKEN is invalid or has expired');
     if (res.status === 403) throw new Error('Apple returned 403: APPLE_MEDIA_USER_TOKEN is invalid or has expired');
     if (!res.ok) throw new Error(`Apple returned ${res.status}`);
+    return res.json();
+  }
 
-    const { data } = (await res.json()) as { data?: AppleTrack[] };
+  // Songs played from the library come without an ISRC, which Rocksky needs, so look for the
+  // same song in Apple's catalogue. Results, including misses, are kept for good.
+  private async addMissingIsrcs(tracks: Track[]): Promise<Track[]> {
+    let lookups = 0;
+    let storefront: Promise<string> | undefined;
+    return Promise.all(
+      tracks.map(async (track) => {
+        if (track.isrc) return track;
+        const key = `isrc:${track.id}`;
+        const known = await this.state.storage.get<Pick<Track, 'isrc' | 'match'>>(key);
+        if (known) return { ...track, ...known };
+        if (++lookups > MAX_LOOKUPS) return track;
+        try {
+          storefront ??= this.fetchStorefront();
+          const found = await this.findIsrc(track, await storefront);
+          await this.state.storage.put(key, found);
+          return { ...track, ...found };
+        } catch (err) {
+          console.log(`ISRC lookup failed for ${track.title}, will retry next poll`, err);
+          return track;
+        }
+      }),
+    );
+  }
+
+  private async fetchStorefront(): Promise<string> {
+    const cached = await this.state.storage.get<string>('storefront');
+    if (cached) return cached;
+    const { data } = await this.apple<{ id: string }>('/v1/me/storefront');
+    if (!data?.length) throw new Error('Apple returned no storefront');
+    await this.state.storage.put('storefront', data[0].id);
+    return data[0].id;
+  }
+
+  private async findIsrc(track: Track, storefront: string): Promise<Pick<Track, 'isrc' | 'match'>> {
+    if (track.catalogId) {
+      const { data } = await this.apple<AppleTrack>(`/v1/catalog/${storefront}/songs?ids=${track.catalogId}`);
+      const isrc = data?.[0]?.attributes?.isrc;
+      return isrc ? { isrc, match: 'catalogue id' } : { match: 'none' };
+    }
+    const query = new URLSearchParams({ types: 'songs', limit: '10', term: `${track.artist} ${track.title}` });
+    const { results } = await this.apple<AppleTrack>(`/v1/catalog/${storefront}/search?${query}`);
+    const isrc = pickSong(track, results?.songs?.data ?? [])?.attributes?.isrc;
+    return isrc ? { isrc, match: 'search' } : { match: 'none' };
+  }
+
+  private async fetchTracks(): Promise<Track[]> {
+    const { data } = await this.apple<AppleTrack>(RECENT_TRACKS_PATH);
     // Treated as a fault so that it doesn't replace the list we compare against.
     if (!data?.length) throw new Error('Apple returned an empty list');
     return data.map(({ id, type, attributes: a }) => ({
@@ -146,9 +199,20 @@ export class Scrobbler implements DurableObject {
   }
 }
 
+// Only an exact title and artist will do: a wrong match is worse than none. Prefers the same album.
+function pickSong(track: Track, songs: AppleTrack[]): AppleTrack | undefined {
+  const same = (a: string | undefined, b: string | undefined) =>
+    a?.trim().toLowerCase() === b?.trim().toLowerCase();
+  const matches = songs.filter(
+    ({ attributes: a }) => a?.isrc && same(a.name, track.title) && same(a.artistName, track.artist),
+  );
+  return matches.find(({ attributes: a }) => same(a?.albumName, track.album)) ?? matches[0];
+}
+
 function describeTrack(t: Track): string {
   const source = t.type === 'library-songs' ? 'library' : 'catalogue';
-  return `${t.artist} – ${t.title}${t.album ? ` (${t.album})` : ''} [${source}${t.isrc ? '' : ', no ISRC'}]`;
+  const isrc = t.isrc ? (t.match ? `, ISRC by ${t.match}` : '') : ', no ISRC';
+  return `${t.artist} – ${t.title}${t.album ? ` (${t.album})` : ''} [${source}${isrc}]`;
 }
 
 function describe({ at, message, change }: LogEntry): string {
