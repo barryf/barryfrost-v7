@@ -426,6 +426,18 @@ Watched collections (`WATCHED_COLLECTIONS`): `app.bsky.feed.post`, `com.barryfro
 
 Required secrets: `DEPLOY_HOOK` (same Workers Builds deploy-hook URL as before), `NOTIFY_SECRET` (gates `/pending-notification`).
 
+### Scrobbler — `cloudflare/scrobbler`
+A Cloudflare Worker that polls Apple Music's recently played list every minute. **Stage one: it only observes.** It records how the list changes and sends nothing anywhere. The aim is to scrobble plays from every device to Last.fm and, as PDS records, Rocksky and Teal.fm, without going through Last.fm's read API (Pro-only since December 2026). First we need to know whether plays from the Mac, iPhone and Apple TV all appear in the list, and how promptly.
+
+A `* * * * *` cron calls a singleton `Scrobbler` Durable Object, which fetches the newest 30 tracks, diffs them against the previous list and keeps the last 500 log entries. `GET /` shows the log and the current list as plain text, behind HTTP Basic auth (any username, `LOG_PASSWORD`).
+
+**Apple gives no timestamps, play ids or device names**, so position is the only evidence. `src/history.ts` finds the tracks that kept their order (longest common subsequence) and labels the rest `new`, `replayed` (moved up) or `dropped`. `late` marks one that landed below a known track. `npm test` covers it.
+
+Required secrets, set with `npx wrangler secret put <NAME>` in `cloudflare/scrobbler`. The first two come from a signed-in music.apple.com session:
+- `APPLE_TOKEN` — in the browser's Network tab, the `Authorization` request header of `amp-api.music.apple.com/v1/me/account`, without `Bearer `. Lasts at most 35 days; the log page shows the expiry date
+- `APPLE_MEDIA_USER_TOKEN` — the `media-user-token` cookie
+- `LOG_PASSWORD` — any password, for the log page
+
 ### `check.yml`
 Runs `astro sync` then `npm run check` (`tsc` via `astro check`) on **every push, every branch**. It is the only thing in the pipeline that checks types — `astro build` strips them with esbuild, `tsx` runs the scripts, wrangler bundles the Worker.
 
