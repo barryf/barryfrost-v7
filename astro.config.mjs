@@ -51,6 +51,13 @@ export default defineConfig({
   vite: {
     plugins: [tailwindcss()],
   },
+  // Fetches same-site pages on hover/focus so a click doesn't wait on the network. Relies on
+  // the short max-age in public/_headers: with Workers' default max-age=0 the browser would
+  // revalidate on click and the prefetch would save nothing.
+  prefetch: {
+    prefetchAll: true,
+    defaultStrategy: 'hover',
+  },
   compressHTML: false,
   devToolbar: {
     enabled: false

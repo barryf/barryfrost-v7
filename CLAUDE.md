@@ -12,7 +12,7 @@ Live at `https://barryfrost.com`. Point XRay, feed readers, and other external c
 
 ## Key Conventions
 - Local Markdown is canonical; PDS records are syndication targets
-- MF2 classes applied directly in Astro templates — no runtime JS except `/check-ins` (Leaflet map)
+- MF2 classes applied directly in Astro templates — no runtime JS except `/check-ins` (Leaflet map) and Astro's link prefetching
 - Light/dark mode via `prefers-color-scheme` only — no JS toggle
 - Images resized at build time with sharp and stored content-addressed in R2 (`src/lib/image-store.ts`); dev mode and PRs without R2 credentials use direct source URLs
 - No SSR — the `pds-poller` Worker polls the PDS every 60s via a cron trigger and POSTs the Cloudflare deploy hook when watched collections change

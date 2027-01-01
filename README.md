@@ -34,7 +34,7 @@ Every page is marked up with [Microformats 2](https://microformats.org/wiki/micr
 
 ### Minimal JavaScript
 
-Only two pages ship JS of their own: `/check-ins` bundles Leaflet and Leaflet.markercluster (imported from npm, not a CDN) for the clustered map, and `/search` loads the Pagefind bundle to run queries in the browser. Every other page is pure HTML and CSS, including dark mode (`prefers-color-scheme` only — no toggle, no flash). The one script present on *every* page is the deferred Umami analytics tag, which is skipped in dev.
+Only two pages ship JS of their own: `/check-ins` bundles Leaflet and Leaflet.markercluster (imported from npm, not a CDN) for the clustered map, and `/search` loads the Pagefind bundle to run queries in the browser. Every other page's content is pure HTML and CSS, including dark mode (`prefers-color-scheme` only — no toggle, no flash). Two small scripts are present on *every* page: Astro's link prefetching, which fetches same-site pages on hover, and the deferred Umami analytics tag, which is skipped in dev.
 
 ### Build-time images via R2
 

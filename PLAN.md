@@ -371,6 +371,13 @@ applied). It sets `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Poli
 long immutable `Cache-Control` for `/_astro/*`, Content-Type/CORS for the SocialSpec
 `/.well-known/` files, and a Content-Security-Policy.
 
+Everything else gets `Cache-Control: public, max-age=300`, replacing Workers' default
+`max-age=0, must-revalidate`. This pairs with `prefetch.prefetchAll` in `astro.config.mjs`, which
+fetches same-site pages on hover: without a non-zero max-age the browser revalidates on click and
+the prefetch saves nothing (Safari's `fetch()` fallback depends on it too). The cost is that a
+visitor may see a page up to five minutes old after a deploy. `_headers` merges every matching
+rule, so rules with their own `Cache-Control` first remove this one with `! Cache-Control`.
+
 The CSP is `default-src 'none'` with four deliberate loosenings, each documented in the file
 itself: `'unsafe-inline'` for scripts (`/search` and `/check-ins` ship inline scripts, and
 hashes can't be regenerated into a static file per build), `'wasm-unsafe-eval'` (Pagefind's
@@ -502,10 +509,11 @@ no network or R2 calls.
 
 ## Key Conventions
 
-- **Minimal JS** — two pages ship script of their own: `/check-ins` bundles Leaflet + Leaflet.markercluster via npm for the cluster map with fullscreen toggle (tiles from CARTO basemaps over OpenStreetMap data, light/dark variant chosen from `prefers-color-scheme`, authenticated with `PUBLIC_CARTO_BASEMAP_KEY`), and `/search` lazy-loads the Pagefind bundle. Every other page is JS-free apart from the sitewide analytics tag below
+- **Minimal JS** — two pages ship script of their own: `/check-ins` bundles Leaflet + Leaflet.markercluster via npm for the cluster map with fullscreen toggle (tiles from CARTO basemaps over OpenStreetMap data, light/dark variant chosen from `prefers-color-scheme`, authenticated with `PUBLIC_CARTO_BASEMAP_KEY`), and `/search` lazy-loads the Pagefind bundle. Every other page is JS-free apart from the sitewide link prefetching and analytics tag below
 - **Umami analytics** — `BaseHead.astro` emits a `defer`red `cloud.umami.is/script.js` tag on every page, gated on `!import.meta.env.DEV` so it never loads in dev; events go to `gateway.umami.is`. The only third-party script the site's *own* markup requests
 - **Two further third-party requests the markup doesn't ask for** — Cloudflare Web Analytics is injected at the edge (a beacon from `static.cloudflareinsights.com` reporting to `cloudflareinsights.com/cdn-cgi/rum`), and `/blogroll` hot-links `www.google.com/s2/favicons` for any blog whose favicon failed to materialise into R2. Both must be allowed in the CSP; disabling Web Analytics in the Cloudflare dashboard would remove the first
-- **No runtime JS elsewhere** — MF2, dark mode, and layout are pure HTML/CSS
+- **Link prefetching** — Astro's small prefetch script runs on every page (see Response headers)
+- **No other runtime JS** — MF2, dark mode, and layout are pure HTML/CSS
 - **Local Markdown is canonical** — PDS documents are syndication targets, not source of truth
 - **Images pre-generated at build time** — fetched from source (PDS `getBlob` / remote URL), resized with `sharp`, stored as webp in R2 (`images.barryfrost.com`); served statically with no runtime resizing. Dev/error fallback uses direct source URLs.
 - **`@/` import alias** — `tsconfig.json` maps `@/*` → `src/*`
